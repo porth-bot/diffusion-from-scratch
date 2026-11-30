@@ -621,11 +621,74 @@ five seeds" and the sign test reports that floor next to its $p$. The
 comparison is at a fixed 8,000-step budget on one architecture, so this is a
 statement about training speed at that budget and not about the converged
 model. And whether a 1.5x lower score error at the top of the
-ladder changes any *sample* is not measured here. The prediction, from the
-sampling section above, is that it does not: at $\sigma_{\max}=8$ even
-replacing the prior with an exact draw from $p_{\sigma_{\max}}$ costs nothing
-measurable, so the coarse end is not where this repo's sampling error is spent.
-That is a prediction and not a result.
+ladder changes any *sample* was not measured here. The next section measures it.
+
+### Does the coarse-end gain move a sample? Not resolvably, and the coarse end is not free
+
+The last section ended on a prediction: the coarse-end gain would not move a
+sample, because the sampler's own error budget is spent elsewhere. This runs
+it ([`experiments/vp_samples.py`](experiments/vp_samples.py)). The networks are
+the ones above, retrained with the same seeds, cells and budget (the relative
+score MSE the script recomputes matches `logs/vp_coords.csv` to the last digit;
+`tests/test_vp_samples.py` pins it). Two cells, the ring and the standardized
+ring on the full ladder, five paired seeds each. Per seed, every arm starts
+from the same prior draw and uses the same ancestral noise:
+
+- **VE** and **VP**: the two trained networks.
+- **exact score**: the analytic score at every level. This is the floor, the
+  error left when the score is perfect.
+- **VE, exact coarse**: the VE network with its score replaced by the exact one
+  wherever $\sigma/\mathrm{sd}(x_0) > 0.71$, the band where VP wins. This is a
+  ceiling on any coarse-end gain: VP cuts the score error there to 0.68-0.78x
+  (above) and this arm removes it.
+
+Samplers are the repo's own at one matched setting each: ancestral at 200
+levels, ancestral at 50, and the probability-flow ODE with RK4 at 41 nodes.
+The metric is the one every other sampler table here uses, sliced $W_2$ against
+an exact draw (16,000 samples, 512 projections), in the ring's own units (the
+standardized cell is scaled back by $\mathrm{sd}(x_0)$). Two exact draws of
+that size score 0.0459 against each other. The three score columns are means
+over five seeds; the ratio columns are the per-seed paired median with its
+range:
+
+| target, sampler | exact score | VE | VP | VP/VE | VP wins | VE exact coarse / VE | wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ring, anc200 | 0.0681 | 0.2040 | 0.1838 | 0.92x [0.51–1.70] | 3/5 | 0.79x [0.60–0.90] | 5/5 |
+| ring, anc50 | 0.0833 | 0.2006 | 0.1926 | 1.15x [0.47–1.78] | 2/5 | 0.91x [0.52–0.95] | 5/5 |
+| ring, ode41 | 0.0772 | 0.1921 | 0.1736 | 0.96x [0.55–1.46] | 3/5 | 0.74x [0.57–0.82] | 5/5 |
+| standardized, anc200 | 0.0681 | 0.1943 | 0.1824 | 0.91x [0.85–1.09] | 4/5 | 0.99x [0.64–1.05] | 3/5 |
+| standardized, anc50 | 0.0833 | 0.1824 | 0.1744 | 0.94x [0.87–1.10] | 3/5 | 0.98x [0.64–1.13] | 3/5 |
+| standardized, ode41 | 0.0772 | 0.1735 | 0.1560 | 0.88x [0.69–1.15] | 4/5 | 0.82x [0.69–0.96] | 5/5 |
+
+**VP does not move a sample resolvably.** The mean sliced $W_2$ is lower under
+VP in all six rows, but the paired medians run from 0.88x to 1.15x, VP wins
+19 of 30 pairs, and no row's sign test is anywhere near significant (five seeds
+cannot go below $p = 0.0625$ in any case). The spread is the seed, not the
+sampling: resampling the noise of one VE network moves its score by an sd of
+0.0032 at 200 levels (0.0183 at 50), while the per-seed VP/VE ratio runs from
+0.47x to 1.78x. Two networks that differ only by one input multiplication
+differ in their samples by far more than a sampler's own noise, and the score
+error they were trained to cut does not rank them: on the ring at seed 2 the
+VP network has the lower score error (0.0523 against 0.0769) and the 1.70x
+*worse* 200-level sample.
+
+**The prediction was half right.** The coarse end does not carry the sample
+error, but it is not free either. The exact-score arm scores 0.33 to 0.46 of
+what the VE network does, so most of the sliced $W_2$ is score error and not
+the sampler. Giving the VE network the exact score above
+$\sigma/\mathrm{sd}(x_0) = 0.71$ and nothing else removes 20% to 47% of that
+excess, and wins 5/5 on the ring in every sampler (the median is 0.74x to
+0.91x), so the coarse end is a real fifth to a half of it, not the nothing the
+budget argument said. What VP actually delivers is 7% to 18% of the excess. It is
+consistent with a real but small gain that five seeds cannot see through a
+network-to-network spread this wide, and with no gain; this experiment does not
+separate them.
+
+Limits: one architecture, one 8,000-step budget, 16,000 samples, and a metric
+that is not mode-weight total variation or within-mode spread (both are in the
+log and are not analysed here). The ceiling arm splices exact scores
+into a learned one at a hard cutoff, so it measures what the coarse band is
+worth to the sampler, not a score a network could reach.
 
 ## Conditioning: what classifier-free guidance actually samples from
 
@@ -936,7 +999,7 @@ Every figure, from a clean clone, without training or sampling anything:
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # 361 tests, then all 14 figures: 2-3 min
+./reproduce.sh                  # 368 tests, then all 14 figures: 2-3 min
 ```
 
 Running this repo end to end is about an hour of CPU (the sampler sweep alone
@@ -978,6 +1041,7 @@ python experiments/ode.py              # ~25 min  NFE sweep + likelihoods
 python experiments/schedules.py        # ~15 min  3 ladders x 5 budgets x 3 seeds
 python experiments/vp_ve.py            # ~2 min   VP vs VE: 2 targets x 6 sigma_max
 python experiments/vp_coords.py --train  # ~35 min VP-coordinate training: 4 cells x 2 x 5 seeds
+python experiments/vp_samples.py       # ~9 min   do those networks change a sample? (retrains 20)
 python experiments/guidance.py         # ~19 min  guidance: 5 weights x 2 samplers + controls
 python experiments/overlap.py          # ~3 min   guidance vs component overlap (the target)
 python experiments/overlap_samplers.py # ~20 min  the same overlap, with the samplers in it
@@ -1055,9 +1119,15 @@ python experiments/overlap_samplers.py # ~20 min  the same overlap, with the sam
   coordinates, which is where the O(1)-input argument lives, is worth 0.68-0.78x
   the score error above $\sigma \approx \mathrm{sd}(x_0)$ and little or
   nothing below it, for a reason that is not the O(1)-input argument (that premise holds only
-  on standardized data, and standardizing does not help). What is *not* tested
-  is whether that coarse-end gain moves a sample, and the sampler's own error
-  budget predicts it does not.
+  on standardized data, and standardizing does not help). Whether that gain
+  moves a sample is now tested
+  ([`experiments/vp_samples.py`](experiments/vp_samples.py)): not resolvably.
+  VP's mean sliced $W_2$ is lower in all six sampler cells but the paired ratios
+  run 0.88-1.15x and the seed spread dwarfs them, and the prediction that the
+  coarse end is free was wrong, since an exact coarse-end score would remove 20-47%
+  of the score-attributable sample error. What is *not* tested is more than five
+  seeds, a longer training budget, or a larger network, where a gain this size
+  could resolve.
 
 ## References
 

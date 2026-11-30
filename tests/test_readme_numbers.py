@@ -849,6 +849,82 @@ def test_the_vp_coords_conclusions_follow_from_those_tables():
     check(snr, "0.126", "the top-of-ladder identity's error")
 
 
+# -- do those networks move a sample --------------------------------------
+
+VP_SAMPLES = "Does the coarse-end gain move a sample"
+SAMPLE_ROWS = [("native", "anc200"), ("native", "anc50"), ("native", "ode41"),
+               ("unit", "anc200"), ("unit", "anc50"), ("unit", "ode41")]
+
+
+def _range_cell(cell):
+    """``0.92x [0.51-1.70]`` as (median text, low text, high text)."""
+    head, _, rest = cell.partition("[")
+    lo, hi = rest.rstrip("]").replace("\u2013", "-").split("-")
+    return head, lo, hi
+
+
+def test_the_vp_samples_table_matches_the_log():
+    log = summary("vp_samples.json")["summary"]
+    body = table(section(VP_SAMPLES))
+    assert len(body) == len(SAMPLE_ROWS)
+    for row, (scale, sampler) in zip(body, SAMPLE_ROWS):
+        c = log[f"{scale}/{sampler}"]
+        key = f"{scale}/{sampler}"
+        for text, arm in ((row[1], "exact"), (row[2], "ve"), (row[3], "vp")):
+            check(c["sw2_mean"][arm], text, f"{key}: mean sw2 {arm}")
+        for text, block in ((row[4], "vp_over_ve"), (row[6], "coarse_exact_over_ve")):
+            head, lo, hi = _range_cell(text)
+            check(c[block]["median"], head, f"{key}: {block} median")
+            check(c[block]["min"], lo, f"{key}: {block} min")
+            check(c[block]["max"], hi, f"{key}: {block} max")
+        assert row[5] == f"{c['vp_over_ve']['wins']}/{c['vp_over_ve']['n']}", key
+        assert row[7] == (f"{c['coarse_exact_over_ve']['wins']}/"
+                          f"{c['coarse_exact_over_ve']['n']}"), key
+
+
+def test_the_vp_samples_conclusions_follow_from_the_table():
+    full = summary("vp_samples.json")
+    log, text = full["summary"], prose(section(VP_SAMPLES))
+    cells = [log[f"{s}/{k}"] for s, k in SAMPLE_ROWS]
+
+    check(full["floor_mean"], "0.0459", "the floor between two exact draws")
+    # VP is lower in the mean everywhere, and nothing resolves
+    assert all(c["sw2_mean"]["vp"] < c["sw2_mean"]["ve"] for c in cells)
+    med = [c["vp_over_ve"]["median"] for c in cells]
+    check(min(med), "0.88", "lowest paired median")
+    check(max(med), "1.15", "highest paired median")
+    assert sum(c["vp_over_ve"]["wins"] for c in cells) == 19
+    assert "19 of 30" in text
+    assert all(c["vp_over_ve"]["p"] > 0.3 for c in cells)
+    per_seed = [r for c in cells for r in c["vp_over_ve"]["per_seed"]]
+    check(min(per_seed), "0.47", "lowest per-seed ratio")
+    check(max(per_seed), "1.78", "highest per-seed ratio")
+    check(full["resample_sd"]["anc200"], "0.0032", "noise-only sd at 200 levels")
+    check(full["resample_sd"]["anc50"], "0.0183", "noise-only sd at 50 levels")
+
+    # the seed where the better score gave the worse sample
+    mse = full["raw"]["runs"]["native/relative_mse"]
+    check(mse["vp"][2], "0.0523", "ring seed 2 VP score error")
+    check(mse["ve"][2], "0.0769", "ring seed 2 VE score error")
+    check(log["native/anc200"]["vp_over_ve"]["per_seed"][2], "1.70", "seed 2 ratio")
+
+    # score error is most of the sample error, and the coarse end is a share of it
+    ex = [c["exact_over_ve"] for c in cells]
+    check(min(ex), "0.33", "exact / VE, low")
+    check(max(ex), "0.46", "exact / VE, high")
+    share = [(c["sw2_mean"]["ve"] - c["sw2_mean"]["ve_exact_coarse"])
+             / (c["sw2_mean"]["ve"] - c["sw2_mean"]["exact"]) for c in cells]
+    assert f"{min(share) * 100:.0f}% to {max(share) * 100:.0f}%" == "20% to 47%"
+    ring = [log[f"native/{k}"]["coarse_exact_over_ve"] for k in ("anc200", "anc50", "ode41")]
+    assert all(r["wins"] == r["n"] for r in ring)
+    check(min(r["median"] for r in ring), "0.74", "ring exact-coarse, low")
+    check(max(r["median"] for r in ring), "0.91", "ring exact-coarse, high")
+    gain = [c["vp_gain_over_excess"] for c in cells]
+    assert f"{min(gain) * 100:.0f}% to {max(gain) * 100:.0f}%" == "7% to 18%"
+    for phrase in ("20% to 47%", "7% to 18%", "0.33 to 0.46", "0.74x to 0.91x"):
+        assert phrase in text, phrase
+
+
 # --- the counts the documents quote about the repo itself -----------------
 #
 # Every test above recomputes a measurement from a committed sweep. These two
